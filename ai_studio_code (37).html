@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>شات ليلي ذكي</title>
+    <!-- خط Tajawal -->
+    <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@300;400;700&display=swap" rel="stylesheet">
+    <script type='text/javascript' src='https://cdn.scaledrone.com/scaledrone.min.js'></script>
+
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Tajawal', sans-serif; -webkit-tap-highlight-color: transparent; }
+        
+        body {
+            background-color: #121212;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            color: #eee;
+        }
+
+        /* الرأس */
+        header {
+            padding: 15px;
+            background: #1f1f1f;
+            display: flex; justify-content: space-between; align-items: center;
+            border-bottom: 1px solid #333;
+            z-index: 10;
+        }
+
+        .status-badge {
+            font-size: 0.8rem; display: flex; align-items: center; gap: 5px; color: #aaa;
+        }
+        .dot { width: 10px; height: 10px; border-radius: 50%; background: #eb4d4b; transition:0.3s; }
+        .dot.connected { background: #6ab04c; box-shadow: 0 0 10px #6ab04c; }
+
+        /* منطقة الشات */
+        #messagesList {
+            flex: 1;
+            padding: 20px;
+            overflow-y: auto;
+            display: flex; flex-direction: column; gap: 15px;
+            padding-bottom: 90px;
+            scroll-behavior: smooth;
+        }
+
+        .msg-bubble {
+            max-width: 80%;
+            padding: 10px 15px;
+            border-radius: 15px;
+            font-size: 0.95rem;
+            position: relative;
+            word-wrap: break-word;
+            animation: slideIn 0.2s ease-out;
+        }
+        @keyframes slideIn { from{opacity:0; transform:translateY(10px);} to{opacity:1; transform:translateY(0);} }
+
+        /* رسائلي */
+        .msg-bubble.me {
+            align-self: flex-end;
+            background: linear-gradient(135deg, #0984e3, #00cec9);
+            color: white;
+            border-bottom-left-radius: 15px; border-bottom-right-radius: 2px;
+        }
+
+        /* رسائل الطرف الآخر */
+        .msg-bubble.other {
+            align-self: flex-start;
+            background: #2d3436;
+            color: #dfe6e9;
+            border-bottom-left-radius: 2px; border-bottom-right-radius: 15px;
+        }
+
+        .sender-hint { font-size: 0.65rem; margin-bottom: 3px; opacity: 0.7; font-weight: bold; }
+
+        /* منطقة الكتابة */
+        .input-wrapper {
+            position: fixed; bottom: 0; left: 0; width: 100%;
+            background: #1f1f1f;
+            padding: 10px;
+            border-top: 1px solid #333;
+            display: flex; gap: 10px; align-items: center;
+        }
+
+        input {
+            flex: 1; padding: 12px 15px; border-radius: 25px;
+            border: none; background: #2d3436; color: white;
+            outline: none; font-size: 1rem;
+        }
+
+        .btn-send {
+            width: 45px; height: 45px; border-radius: 50%;
+            background: #0984e3; border: none; color: white;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 1.2rem; cursor: pointer;
+        }
+
+        .btn-clear {
+            font-size: 0.7rem; color: #ff7675; cursor: pointer; text-decoration: underline;
+        }
+
+    </style>
+</head>
+<body>
+
+    <header>
+        <div>
+            <h3>محادثة فورية</h3>
+            <span class="btn-clear" onclick="clearHistory()">مسح المحادثة</span>
+        </div>
+        <div class="status-badge">
+            <span id="statusTxt">غير متصل</span>
+            <div id="dot" class="dot"></div>
+        </div>
+    </header>
+
+    <div id="messagesList"></div>
+
+    <form class="input-wrapper" onsubmit="return handleSend(event)">
+        <input type="text" id="msgInput" placeholder="اكتب هنا..." autocomplete="off">
+        <button type="submit" class="btn-send">➤</button>
+    </form>
+
+    <script>
+        // ============== الإعدادات ==============
+        const CHANNEL_ID = 'H0gZI31aOtIS1mdO'; // مفتاح القناة
+        const MY_ID = 'User_' + Math.floor(Math.random() * 1000); // معرف خاص بك
+        const messagesList = document.getElementById('messagesList');
+        const msgInput = document.getElementById('msgInput');
+        
+        // استرجاع المحادثة القديمة عند الفتح
+        let history = JSON.parse(localStorage.getItem('chat_history') || "[]");
+        renderHistory();
+
+        let drone;
+
+        // الاتصال بالسيرفر
+        function connect() {
+            try {
+                drone = new Scaledrone(CHANNEL_ID, {
+                    data: { name: "مجهول", id: MY_ID }
+                });
+
+                drone.on('open', error => {
+                    if (error) return console.error(error);
+                    document.getElementById('statusTxt').innerText = "متصل";
+                    document.getElementById('dot').classList.add('connected');
+
+                    // الانضمام للغرفة
+                    const room = drone.subscribe('observable-room');
+                    
+                    room.on('data', (data, member) => {
+                        // استلام الرسالة: تأكد أنك لست المرسل (لأننا أظهرنا رسالتك مسبقاً)
+                        if(member.clientData.id !== MY_ID) {
+                            addMessage(data.text, 'other');
+                            saveMessage(data.text, 'other');
+                        }
+                    });
+                });
+            } catch (e) { console.error("Error connecting"); }
+        }
+
+        // دالة الإرسال (تظهر الرسالة فوراً وتحفظها)
+        function handleSend(e) {
+            e.preventDefault(); // منع تحديث الصفحة
+            const text = msgInput.value.trim();
+            if(!text) return;
+
+            // 1. أظهر رسالتي فوراً
+            addMessage(text, 'me');
+
+            // 2. احفظها في الذاكرة
+            saveMessage(text, 'me');
+
+            // 3. أرسلها للشبكة (إن وجد اتصال)
+            if(drone) {
+                drone.publish({
+                    room: 'observable-room',
+                    message: { text: text, senderId: MY_ID }
+                });
+            }
+
+            msgInput.value = '';
+            msgInput.focus();
+        }
+
+        // دالة عرض الرسالة على الشاشة
+        function addMessage(text, type) {
+            const div = document.createElement('div');
+            div.className = `msg-bubble ${type}`;
+            div.innerHTML = `
+                ${type === 'other' ? '<div class="sender-hint">الطرف الآخر</div>' : ''}
+                ${text}
+            `;
+            messagesList.appendChild(div);
+            scrollToBottom();
+        }
+
+        // حفظ في ذاكرة الهاتف
+        function saveMessage(text, type) {
+            history.push({ text, type });
+            if(history.length > 50) history.shift(); // الاحتفاظ بآخر 50 رسالة فقط
+            localStorage.setItem('chat_history', JSON.stringify(history));
+        }
+
+        // عرض المحفوظات
+        function renderHistory() {
+            messagesList.innerHTML = '';
+            history.forEach(msg => {
+                addMessage(msg.text, msg.type);
+            });
+            scrollToBottom();
+        }
+
+        // مسح المحادثة
+        window.clearHistory = function() {
+            if(confirm('مسح كل الرسائل؟')) {
+                localStorage.removeItem('chat_history');
+                history = [];
+                messagesList.innerHTML = '';
+            }
+        }
+
+        function scrollToBottom() {
+            messagesList.scrollTop = messagesList.scrollHeight;
+        }
+
+        connect(); // بدء التشغيل
+
+    </script>
+</body>
+</html>
